@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Site Monitoring Dashboard</title>
+    <link rel="stylesheet" href="leaflet/leaflet.css">
+    <link rel="stylesheet" href="css/dashboard.css">
+</head>
+<body>
+    <div class="container">
+        <!-- Offline Status Indicator -->
+        <div id="offlineIndicator" class="status-bar offline" style="display: none;">
+            📡 Offline Mode - Using cached data. Map tiles unavailable.
+        </div>
+        
+        <!-- Header -->
+        <header class="header">
+            <div class="header-content">
+                <h1>📊 CB - TOOL</h1>
+                <div class="header-buttons">
+                    <button class="btn btn-primary" id="addSiteBtn" title="Add new monitoring site">
+                        ➕ Add Site
+                    </button>
+                    <button class="btn btn-secondary" id="mapBtn" title="View sites on map">
+                        🗺️ View Map
+                    </button>
+                    <button class="btn btn-success" id="pollBtn" title="Manually ping all sites">
+                        🔄 Poll Now
+                    </button>
+                    <button class="btn btn-warning" id="clearCacheBtn" title="Clear cached data and refresh">
+                        🗑️ Clear Cache
+                    </button>
+                    <div class="refresh-control">
+                        <label for="refreshRate">Refresh Rate:</label>
+                        <select id="refreshRate" title="Set auto-refresh interval">
+                            <option value="0">Manual</option>
+                            <option value="5">Every 5s</option>
+                            <option value="10" selected>Every 10s</option>
+                            <option value="30">Every 30s</option>
+                            <option value="60">Every 1m</option>
+                        </select>
+                    </div>
+                </div>
+            </div>
+        </header>
+
+        <!-- Main Content -->
+        <main class="main-content">
+            <!-- Devices List Section -->
+            <section class="devices-section">
+                <h2>Active Sites</h2>
+                <div class="devices-table-wrapper">
+                    <table class="devices-table">
+                        <thead>
+                            <tr>
+                                <th>Site Name</th>
+                                <th>IP Address</th>
+                                <th>Device Name</th>
+                                <th>Location</th>
+                                <th>Status</th>
+                                <th>Last Ping</th>
+                                <th>Response Time</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody id="devicesTable">
+                            <tr class="loading-row">
+                                <td colspan="8">Loading sites...</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+                <div class="empty-state" id="emptyState" style="display: none;">
+                    <p>No sites added yet. Click "Add Site" to get started.</p>
+                </div>
+            </section>
+
+            <!-- Statistics -->
+            <section class="stats-section">
+                <div class="stat-card">
+                    <div class="stat-value" id="totalSites">0</div>
+                    <div class="stat-label">Total Sites</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-value status-up" id="upSites">0</div>
+                    <div class="stat-label">Sites Up</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-value status-down" id="downSites">0</div>
+                    <div class="stat-label">Sites Down</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-value" id="uptime">0%</div>
+                    <div class="stat-label">Average Uptime</div>
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <!-- Modal for Adding Site -->
+    <div class="modal" id="addSiteModal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2>Add New Site</h2>
+                <button class="modal-close" id="modalClose">&times;</button>
+            </div>
+            <form id="addSiteForm" class="modal-form">
+                <div class="form-group">
+                    <label for="siteName">Site Name *</label>
+                    <input type="text" id="siteName" required placeholder="e.g., Main Server">
+                </div>
+                <div class="form-group">
+                    <label for="ipAddress">IP Address *</label>
+                    <input type="text" id="ipAddress" required placeholder="e.g., 192.168.1.1">
+                </div>
+                <div class="form-group">
+                    <label for="deviceName">Device Name *</label>
+                    <input type="text" id="deviceName" required placeholder="e.g., Router-01">
+                </div>
+                <div class="form-group">
+                    <label for="location">Location *</label>
+                    <select id="location" required>
+                        <option value="">Select a city...</option>
+                    </select>
+                </div>
+                <div class="form-buttons">
+                    <button type="button" class="btn btn-secondary" id="formCancel">Cancel</button>
+                    <button type="submit" class="btn btn-primary">Save Site</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Modal for Map -->
+    <div class="modal" id="mapModal">
+        <div class="modal-content modal-large">
+            <div class="modal-header">
+                <h2>Sites Map View</h2>
+                <button class="modal-close" id="mapModalClose">&times;</button>
+            </div>
+            <div id="map"></div>
+        </div>
+    </div>
+
+    <script src="leaflet/leaflet.js"></script>
+    <script src="js/dashboard.js"></script>
+</body>
+</html>
