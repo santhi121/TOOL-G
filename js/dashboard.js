@@ -24,6 +24,7 @@ window.addEventListener('offline', () => {
 
 // ===== INITIALIZATION =====
 document.addEventListener('DOMContentLoaded', () => {
+    initializeTheme();
     initializeEventListeners();
     loadCities();
     loadSites();
@@ -35,6 +36,7 @@ function initializeEventListeners() {
     document.getElementById('mapBtn').addEventListener('click', openMapModal);
     document.getElementById('pollBtn').addEventListener('click', pollAllSites);
     document.getElementById('clearCacheBtn').addEventListener('click', clearAllCache);
+    document.getElementById('themeToggle').addEventListener('click', toggleTheme);
     document.getElementById('refreshRate').addEventListener('change', setRefreshRate);
 
     // Modal Controls
@@ -597,6 +599,33 @@ function showNotification(message, type = 'info') {
     }, 3000);
     
     console.log(`[${type.toUpperCase()}] ${message}`);
+}
+
+// ===== THEME MANAGEMENT =====
+function initializeTheme() {
+    const savedTheme = localStorage.getItem('theme') || 'light';
+    applyTheme(savedTheme);
+}
+
+function toggleTheme() {
+    const currentTheme = document.body.classList.contains('dark-theme') ? 'dark' : 'light';
+    const newTheme = currentTheme === 'dark' ? 'light' : 'dark';
+    applyTheme(newTheme);
+    localStorage.setItem('theme', newTheme);
+}
+
+function applyTheme(theme) {
+    const themeToggle = document.getElementById('themeToggle');
+    
+    if (theme === 'dark') {
+        document.body.classList.add('dark-theme');
+        themeToggle.textContent = '☀️';
+        themeToggle.title = 'Switch to light theme';
+    } else {
+        document.body.classList.remove('dark-theme');
+        themeToggle.textContent = '🌙';
+        themeToggle.title = 'Switch to dark theme';
+    }
 }
 
 // ===== OFFLINE MODE UTILITIES =====
