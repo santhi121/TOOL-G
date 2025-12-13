@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>India Offline Ultra-Fast Drilldown Map</title>
+
+<link rel="stylesheet" href="leaflet/leaflet.css">
+<script src="leaflet/leaflet.js"></script>
+
+<style>
+html, body {
+  height: 100%;
+  margin: 0;
+  background: #ddda45;
+}
+
+#map {
+  width: 100vw;
+  height: 100vh;
+  background: #ddda45;
+}
+
+/* ========= LABEL STYLE ========= */
+.map-label {
+  font-size: 9px;
+  font-weight: 600;
+  color: #000;
+  opacity: 0.85;
+  pointer-events: none;
+  text-shadow: 0 0 3px rgba(255,255,255,1);
+  white-space: nowrap;
+}
+
+.state-text {
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.district-text {
+  font-size: 8px;
+}
+
+/* ========= BACK BUTTON ========= */
+#backBtn {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 1000;
+  background: #1b2f5a;
+  color: #fff;
+  padding: 6px 10px;
+  border-radius: 5px;
+  cursor: pointer;
+  font-size: 12px;
+  display: none;
+}
+</style>
+</head>
+
+<body>
+<div id="map">
+  <div id="backBtn">⬅ Back</div>
+</div>
+
+<script>
+/* ================= MAP INIT (FAST MODE) ================= */
+const map = L.map("map", {
+  center: [22.5, 82.8],
+  zoom: 5,
+  minZoom: 4,
+  zoomAnimation: false,
+  fadeAnimation: false,
+  markerZoomAnimation: false,
+  inertia: false,
+  preferCanvas: true,
+  renderer: L.canvas()
+});
+
+/* ================= SAFE PROPERTY PICK ================= */
+const pick = (p, keys) =>
+  keys.find(k => p[k] != null) ? p[keys.find(k => p[k] != null)] : "UNKNOWN";
+
+const getStateName = p =>
+  pick(p, ["st_nm","ST_NM","STATE","NAME_1","NAME"]);
+
+const getDistrictName = p =>
+  pick(p, ["district","DISTRICT","DIST_NAME","NAME_2","NAME"]);
+
+/* ================= SAFE CENTROID PICK ================= */
+function getCentroid(feature) {
+
+  const p = feature.properties || {};
+
+  // 1️⃣ Precomputed centroid (preferred)
+  if (p.y != null && p.x != null) return [p.y, p.x];
+  if (p.Y != null && p.X != null) return [p.Y, p.X];
+  if (p.lat != null && p.lon != null) return [p.lat, p.lon];
+  if (p.latitude != null && p.longitude != null)
+    return [p.latitude, p.longitude];
+
+  // 2️⃣ Fallback – geometry center (guaranteed)
+  const temp = L.geoJSON(feature);
+  return temp.getBounds().getCenter();
+}
+
+/* ================= GLOBALS ================= */
+let stateLayer, districtLayer;
+const stateLabels = L.layerGroup().addTo(map);
+const districtLabels = L.layerGroup();
+
+/* ================= COLORS ================= */
+const randomColor = () =>
+  "#"+((Math.random()*0xffffff)|0).toString(16);
+
+/* ================= LOAD DATA ================= */
+Promise.all([
+  fetch("india_state_final.geojson").then(r => r.json()),
+  fetch("india_district_final.geojson").then(r => r.json())
+]).then(([statesData, districtsData]) => {
+  drawStates(statesData, districtsData);
+});
+
+/* ================= DRAW STATES ================= */
+function drawStates(statesData, districtsData) {
+
+  if (stateLayer) map.removeLayer(stateLayer);
+  if (districtLayer) map.removeLayer(districtLayer);
+
+  stateLabels.clearLayers();
+  districtLabels.clearLayers();
+  map.addLayer(stateLabels);
+
+  stateLayer = L.geoJSON(statesData, {
+    style: () => ({
+      fillColor: randomColor(),
+      color: "#2a2a2a",
+      weight: 1,
+      fillOpacity: 0.75
+    }),
+    onEachFeature: (f, l) => {
+
+      l.on("click", () => drawDistricts(f, districtsData));
+
+      stateLabels.addLayer(
+        L.marker(getCentroid(f), {
+          interactive: false,
+          icon: L.divIcon({
+            className: "map-label state-text",
+            html: getStateName(f.properties)
+          })
+        })
+      );
+    }
+  }).addTo(map);
+
+  map.fitBounds(stateLayer.getBounds(), { animate: false });
+}
+
+/* ================= DRAW DISTRICTS ================= */
+function drawDistricts(stateFeature, districtsData) {
+
+  backBtn.style.display = "block";
+
+  if (districtLayer) map.removeLayer(districtLayer);
+  districtLabels.clearLayers();
+  map.removeLayer(stateLabels);
+
+  const stateName = getStateName(stateFeature.properties);
+
+  districtLayer = L.geoJSON(
+    districtsData.features.filter(f =>
+      getStateName(f.properties) === stateName
+    ), {
+      style: {
+        fillColor: "#d6b85c",
+        color: "#444",
+        weight: 0.6,
+        fillOpacity: 0.85
+      },
+      onEachFeature: (f) => {
+        districtLabels.addLayer(
+          L.marker(getCentroid(f), {
+            interactive: false,
+            icon: L.divIcon({
+              className: "map-label district-text",
+              html: getDistrictName(f.properties)
+            })
+          })
+        );
+      }
+    }
+  ).addTo(map);
+
+  districtLabels.addTo(map);
+  map.fitBounds(districtLayer.getBounds(), { animate: false });
+}
+
+/* ================= BACK ================= */
+backBtn.onclick = () => {
+  if (districtLayer) map.removeLayer(districtLayer);
+  districtLabels.clearLayers();
+  map.addLayer(stateLabels);
+  backBtn.style.display = "none";
+};
+</script>
+</body>
+</html>
