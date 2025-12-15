@@ -283,11 +283,20 @@ def start_monitor():
     if ping_running:
         return jsonify({'message': 'Monitoring already running'}), 200
     
+    _start_background_monitor()
+    return jsonify({'message': 'Monitoring started'}), 200
+
+def _start_background_monitor():
+    """Initialize background monitoring (without Flask context)"""
+    global ping_thread, ping_running
+    
+    if ping_running:
+        return
+    
     ping_running = True
     ping_thread = threading.Thread(target=background_ping_service, daemon=True)
     ping_thread.start()
-    
-    return jsonify({'message': 'Monitoring started'}), 200
+    print("✓ Background monitoring service started")
 
 @app.route('/api/sites/stop-monitor', methods=['POST'])
 def stop_monitor():
@@ -370,8 +379,8 @@ def background_ping_service():
                 update_site_status(site['id'], status, response_time, error)
                 print(f"Pinged {site['site_name']} ({site['ip_address']}): {status}")
             
-            # Sleep for 30 seconds before next ping
-            time.sleep(30)
+            # Sleep for 5 seconds before next ping (faster status updates)
+            time.sleep(5)
         except Exception as e:
             print(f"Background ping service error: {e}")
             time.sleep(5)
@@ -381,6 +390,9 @@ def background_ping_service():
 if __name__ == '__main__':
     # Initialize database
     init_db()
+    
+    # Start background monitoring service automatically (without Flask context)
+    _start_background_monitor()
     
     # Start the Flask app
     app.run(debug=True, host='localhost', port=5000)

@@ -5,6 +5,8 @@ const API_BASE = 'http://localhost:5000/api';
 let sites = [];
 let citiesByState = {};
 let map = null;
+let currentZoomLevel = 5;  // Track current zoom level for dynamic offset
+let sitesLoaded = false;  // Flag to prevent re-render before sites are loaded
 let autoRefreshInterval = null;
 let refreshRate = 10; // Default 10 seconds
 let isOnlineMode = navigator.onLine; // Track online/offline status
@@ -19,7 +21,8 @@ window.addEventListener('online', () => {
 window.addEventListener('offline', () => {
     isOnlineMode = false;
     updateOfflineIndicator();
-    showNotification('Connection lost - Offline mode enabled', 'warning');
+    markAllDevicesOffline();
+    showNotification('Connection lost - All devices marked as offline', 'warning');
 });
 
 // ===== INITIALIZATION =====
@@ -37,7 +40,7 @@ function initializeEventListeners() {
     document.getElementById('pollBtn').addEventListener('click', pollAllSites);
     document.getElementById('clearCacheBtn').addEventListener('click', clearAllCache);
     document.getElementById('themeToggle').addEventListener('click', toggleTheme);
-    document.getElementById('refreshRate').addEventListener('change', setRefreshRate);
+    document.getElementById('refreshRate').addEventListener('change', (e) => setRefreshRate(e.target.value));
 
     // Modal Controls
     document.getElementById('modalClose').addEventListener('click', closeAddSiteModal);
@@ -55,6 +58,10 @@ function initializeEventListeners() {
     
     // Initialize offline mode indicator
     updateOfflineIndicator();
+    
+    // Start auto-polling with default refresh rate (10 seconds)
+    const defaultRefreshRate = document.getElementById('refreshRate').value;
+    setRefreshRate(defaultRefreshRate);
 }
 
 function updateOfflineIndicator() {
@@ -74,20 +81,21 @@ function updateOfflineIndicator() {
 // ===== LOAD CITIES =====
 async function loadCities() {
     try {
-        const response = await fetch('cities.geojson');
+        const response = await fetch('india_district_centroids.geojson');
         const geoData = await response.json();
         
         citiesByState = {};
         geoData.features.forEach(feature => {
-            const state = feature.properties.state || 'Unknown';
-            const city = feature.properties.city || feature.properties.name;
+            const state = feature.properties.NAME_1 || 'Unknown';  // State name
+            const district = feature.properties.NAME_2 || 'Unknown';  // District name
+            const coordinates = feature.geometry.coordinates;  // [lon, lat]
             
             if (!citiesByState[state]) {
                 citiesByState[state] = [];
             }
             citiesByState[state].push({
-                name: city,
-                coordinates: feature.geometry.coordinates,
+                name: district,
+                coordinates: coordinates,
                 state: state
             });
         });
@@ -100,11 +108,11 @@ async function loadCities() {
 
 function populateLocationDropdown() {
     const locationSelect = document.getElementById('location');
-    locationSelect.innerHTML = '<option value="">Select a city...</option>';
+    locationSelect.innerHTML = '<option value="">Select a city or district...</option>';
     
     Object.keys(citiesByState).sort().forEach(state => {
         const optgroup = document.createElement('optgroup');
-        optgroup.label = state;
+        optgroup.label = `${state}`;  // State name as group label
         
         citiesByState[state].sort((a, b) => a.name.localeCompare(b.name)).forEach(city => {
             const option = document.createElement('option');
@@ -209,6 +217,7 @@ function openMapModal() {
             map.invalidateSize();
         }
         renderSitesOnMap();
+        sitesLoaded = true;  // Mark sites as loaded for zoom listener
     }, 100);
 }
 
@@ -352,10 +361,33 @@ function showOfflineModeIndicator() {
             document.head.appendChild(style);
         }
     }
+    
+    // Add zoom change listener to update offset dynamically
+    map.on('zoomend', () => {
+        currentZoomLevel = map.getZoom();
+        console.log(`🔍 Zoom level changed to: ${currentZoomLevel}`);
+        if (sitesLoaded) {  // Only re-render if sites have been loaded
+            renderSitesOnMap();  // Re-render sites with new offset based on zoom
+        }
+    });
 }
 
 function renderSitesOnMap() {
     if (!map) return;
+    
+    // Calculate offset based on zoom level
+    const getOffsetDistance = () => {
+        if (currentZoomLevel >= 9) {
+            return 0.05;  // Very zoomed in - very small offset
+        } else if (currentZoomLevel >= 7) {
+            return 0.10;  // Zoomed in - small offset
+        } else {
+            return 0.25;  // Zoomed out - large offset for visibility
+        }
+    };
+    
+    const offsetDistance = getOffsetDistance();
+    console.log(`📍 Rendering with zoom level ${currentZoomLevel}, offset distance: ${offsetDistance}`);
     
     // Clear existing markers
     map.eachLayer((layer) => {
@@ -364,43 +396,60 @@ function renderSitesOnMap() {
         }
     });
     
-    // Group sites by location
+    // Group sites by location/coordinates
     const sitesByLocation = {};
     sites.forEach(site => {
-        const key = site.location;
+        // Use coordinates if available, otherwise use location name
+        const key = site.latitude && site.longitude ? `${site.latitude},${site.longitude}` : site.location;
         if (!sitesByLocation[key]) {
             sitesByLocation[key] = [];
         }
         sitesByLocation[key].push(site);
     });
     
+    console.log(`📍 Rendering ${sites.length} sites from ${Object.keys(sitesByLocation).length} locations`);
+    
     // Add markers for each site
-    Object.entries(sitesByLocation).forEach(([location, locationSites]) => {
-        // Find city coordinates
+    Object.entries(sitesByLocation).forEach(([locationKey, locationSites]) => {
         let coords = null;
-        for (const state in citiesByState) {
-            const city = citiesByState[state].find(c => c.name === location);
-            if (city) {
-                coords = city.coordinates;
-                break;
+        
+        // First, try to use direct latitude/longitude if available
+        if (locationSites[0].latitude && locationSites[0].longitude) {
+            coords = [locationSites[0].longitude, locationSites[0].latitude];  // [lon, lat] for Leaflet
+            console.log(`📌 Using direct coordinates from database for ${locationKey}`);
+        } else {
+            // Fall back to finding city in citiesByState
+            const location = locationKey;
+            for (const state in citiesByState) {
+                const city = citiesByState[state].find(c => c.name === location);
+                if (city) {
+                    coords = city.coordinates;
+                    console.log(`📌 Found location '${location}' in state '${state}'`);
+                    break;
+                }
             }
         }
         
-        if (!coords) return;
+        if (!coords) {
+            console.warn(`⚠️ Could not find coordinates for location: ${locationKey}`);
+            return;
+        }
         
         const hasMultipleSites = locationSites.length > 1;
         
         if (hasMultipleSites) {
-            // Create cluster view with offset circles
+            // Create cluster view with offset circles - dynamic offset based on zoom
             locationSites.forEach((site, index) => {
                 const angle = (index / locationSites.length) * Math.PI * 2;
-                const offsetLat = coords[1] + Math.sin(angle) * 0.02;
-                const offsetLng = coords[0] + Math.cos(angle) * 0.02;
+                const offsetLat = coords[1] + Math.sin(angle) * offsetDistance;
+                const offsetLng = coords[0] + Math.cos(angle) * offsetDistance;
                 
+                console.log(`  📍 [${index + 1}/${locationSites.length}] ${site.site_name} at [${offsetLat.toFixed(4)}, ${offsetLng.toFixed(4)}]`);
                 addSiteMarker(site, [offsetLat, offsetLng]);
             });
         } else {
             // Single site
+            console.log(`  ✅ ${locationSites[0].site_name} at [${coords[1].toFixed(4)}, ${coords[0].toFixed(4)}]`);
             addSiteMarker(locationSites[0], [coords[1], coords[0]]);
         }
     });
@@ -411,12 +460,12 @@ function addSiteMarker(site, coords) {
     const color = isUp ? '#10b981' : '#ef4444';
     
     const circle = L.circleMarker(coords, {
-        radius: 8,
+        radius: 5,  // Very small for tight clustering
         fillColor: color,
         color: isUp ? '#059669' : '#7f1d1d',
         weight: 2,
         opacity: 1,
-        fillOpacity: 0.8
+        fillOpacity: 1  // Fully opaque
     });
     
     const popupContent = `
@@ -502,10 +551,14 @@ async function editSite(id) {
     showNotification('Edit feature coming soon!', 'info');
 }
 
-async function pollAllSites() {
+async function pollAllSites(isManual = true) {
     try {
         document.getElementById('pollBtn').disabled = true;
-        showNotification('Polling all sites...', 'info');
+        
+        // Show notification only for manual polls to reduce UI clutter
+        if (isManual) {
+            showNotification('Polling all sites...', 'info');
+        }
         
         const response = await fetch(`${API_BASE}/sites/poll`, {
             method: 'POST'
@@ -514,17 +567,51 @@ async function pollAllSites() {
         if (!response.ok) throw new Error('Failed to poll sites');
         
         await loadSites();
-        showNotification('Sites polled successfully!', 'success');
+        
+        // Update map if it's open to show latest status
+        if (map) {
+            renderSitesOnMap();
+        }
+        
+        if (isManual) {
+            showNotification('Sites polled successfully!', 'success');
+        }
     } catch (error) {
         console.error('Error polling sites:', error);
-        showNotification('Failed to poll sites: ' + error.message, 'error');
+        
+        // If we're offline or network error, mark all devices as offline
+        if (!navigator.onLine || error.message.includes('Failed to fetch') || error.message.includes('network')) {
+            markAllDevicesOffline();
+            showNotification('Network disconnected - All devices marked as offline', 'warning');
+        } else {
+            // Only show error for manual polls
+            if (isManual) {
+                showNotification('Failed to poll sites: ' + error.message, 'error');
+            }
+        }
     } finally {
         document.getElementById('pollBtn').disabled = false;
     }
 }
 
+// Mark all devices as offline when network is disconnected
+function markAllDevicesOffline() {
+    if (sites && sites.length > 0) {
+        sites.forEach(site => {
+            site.status = 'down';
+        });
+        renderSitesTable();
+        updateStatistics();
+    }
+}
+
 // ===== REFRESH RATE =====
 function setRefreshRate(value) {
+    // If no value provided, get from the select element
+    if (value === undefined || value === null) {
+        value = document.getElementById('refreshRate').value;
+    }
+    
     refreshRate = parseInt(value) || 0;
     
     // Clear existing interval
@@ -534,7 +621,12 @@ function setRefreshRate(value) {
     }
     
     if (refreshRate > 0) {
-        autoRefreshInterval = setInterval(pollAllSites, refreshRate * 1000);
+        // Poll immediately (manual), then set interval for auto-polling (automatic)
+        pollAllSites(true);
+        autoRefreshInterval = setInterval(() => pollAllSites(false), refreshRate * 1000);
+        console.log(`Auto-polling enabled: every ${refreshRate} seconds`);
+    } else {
+        console.log('Auto-polling disabled (Manual mode)');
     }
 }
 

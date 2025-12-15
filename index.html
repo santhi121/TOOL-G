@@ -64,6 +64,11 @@ html, body {
 .ctrl-btn:hover {
   background: #274a78;
 }
+
+/* ===== SITE MARKERS ===== */
+.site-marker {
+  filter: drop-shadow(0 0 4px rgba(0, 255, 0, 0.8));
+}
 </style>
 </head>
 
@@ -90,6 +95,18 @@ const map = L.map("map", {
   renderer: L.canvas()
 });
 
+// Track zoom level for dynamic offset
+let currentZoomLevel = 5;
+let sitesLoaded = false;  // Flag to prevent re-render before sites are loaded
+
+map.on('zoomend', () => {
+  currentZoomLevel = map.getZoom();
+  console.log(`🔍 Zoom level changed to: ${currentZoomLevel}`);
+  if (sitesLoaded) {  // Only re-render if sites have been loaded
+    renderSitesOnMap();  // Re-render sites with new offset
+  }
+});
+
 /* ================= PROPERTY PICK ================= */
 const pick = (p, keys) =>
   keys.find(k => p[k] != null) ? p[keys.find(k => p[k] != null)] : "UNKNOWN";
@@ -112,6 +129,139 @@ function getCentroid(feature) {
 let stateLayer, districtLayer;
 const stateLabels = L.layerGroup().addTo(map);
 const districtLabels = L.layerGroup();
+const sitesLayer = L.layerGroup().addTo(map);
+let sites = [];
+
+/* ================= LOAD SITES ================= */
+async function loadSites() {
+  try {
+    console.log('📍 Fetching sites from backend...');
+    const response = await fetch('http://localhost:5000/api/sites');
+    if (!response.ok) throw new Error('Failed to load sites');
+    
+    sites = await response.json();
+    console.log('✅ Sites loaded:', sites.length, 'total sites');
+    console.log('=== SITE DETAILS ===');
+    sites.forEach((s, i) => {
+      console.log(`${i+1}. ${s.site_name}`);
+      console.log(`   Location: ${s.location}, State: ${s.state}`);
+      console.log(`   Coordinates: Lat=${s.latitude}, Lon=${s.longitude}`);
+      console.log(`   Status: ${s.status}`);
+      console.log(`   Has coords: ${s.latitude && s.longitude ? '✅ YES' : '❌ NO'}`);
+    });
+    renderSitesOnMap();
+    sitesLoaded = true;  // Mark sites as loaded for zoom event listener
+  } catch (error) {
+    console.error('❌ Error loading sites:', error);
+  }
+}
+
+/* ================= RENDER SITES ON MAP ================= */
+function renderSitesOnMap() {
+  sitesLayer.clearLayers();
+  
+  // Calculate offset based on zoom level
+  const getOffsetDistance = () => {
+    if (currentZoomLevel >= 9) {
+      return 0.05;  // Very zoomed in - very small offset
+    } else if (currentZoomLevel >= 7) {
+      return 0.10;  // Zoomed in - small offset
+    } else {
+      return 0.25;  // Zoomed out - large offset for visibility
+    }
+  };
+  
+  const offsetDistance = getOffsetDistance();
+  console.log(`🎨 Rendering sites on map... (zoom: ${currentZoomLevel}, offset: ${offsetDistance})`);
+  let renderCount = 0;
+  let missingCoords = 0;
+  
+  // Group sites by location to detect duplicates
+  const locationGroups = {};
+  sites.forEach(site => {
+    const key = `${site.latitude},${site.longitude}`;
+    if (!locationGroups[key]) {
+      locationGroups[key] = [];
+    }
+    locationGroups[key].push(site);
+  });
+  
+  console.log('📍 Location groups:', Object.keys(locationGroups).length);
+  
+  sites.forEach((site, idx) => {
+    const hasCoords = site.latitude && site.longitude;
+    
+    if (hasCoords) {
+      renderCount++;
+      const isUp = site.status === 'up';
+      const color = isUp ? '#0047AB' : '#ff0000';  // Dark blue for up, red for down
+      const borderColor = isUp ? '#003580' : '#cc0000';
+      const fillOpacity = 1;  // Full opacity
+      const weight = 4;  // Thick border
+      const radius = 5;  // Very small circles
+      
+      // Get the location key to find duplicates
+      const locationKey = `${site.latitude},${site.longitude}`;
+      const sitesAtLocation = locationGroups[locationKey];
+      const indexAtLocation = sitesAtLocation.indexOf(site);
+      
+      // Calculate offset for clustering effect (arrange in circle around point)
+      let lat = parseFloat(site.latitude);
+      let lon = parseFloat(site.longitude);
+      
+      if (sitesAtLocation.length > 1) {
+        // Offset multiple sites at same location - dynamic offset based on zoom
+        const angle = (indexAtLocation / sitesAtLocation.length) * Math.PI * 2;
+        lat = lat + Math.sin(angle) * offsetDistance;
+        lon = lon + Math.cos(angle) * offsetDistance;
+        console.log(`📌 [${renderCount}] ${site.site_name} (${site.status.toUpperCase()}) - CLUSTERED at offset [${lat.toFixed(4)}, ${lon.toFixed(4)}]`);
+      } else {
+        console.log(`✅ [${renderCount}] ${site.site_name} (${site.status.toUpperCase()}) at [${lat}, ${lon}]`);
+      }
+      
+      const circle = L.circleMarker([lat, lon], {
+        radius: radius,
+        fillColor: color,
+        color: borderColor,
+        weight: weight,
+        opacity: 1,
+        fillOpacity: fillOpacity,
+        className: 'site-marker'
+      });
+      
+      const popupContent = `
+        <div style="padding: 10px; font-size: 12px;">
+          <strong>${site.site_name}</strong><br>
+          IP: ${site.ip_address}<br>
+          Device: ${site.device_name}<br>
+          Location: ${site.location}<br>
+          Status: <span style="color: ${color}; font-weight: bold;">${site.status.toUpperCase()}</span><br>
+          Last Ping: ${site.last_ping ? new Date(site.last_ping).toLocaleString() : 'Never'}<br>
+          Response: ${site.response_time ? site.response_time + 'ms' : 'N/A'}
+        </div>
+      `;
+      
+      circle.bindPopup(popupContent);
+      sitesLayer.addLayer(circle);
+    } else {
+      missingCoords++;
+      console.warn(`⚠️ ${site.site_name} - MISSING COORDINATES (Lat: ${site.latitude}, Lon: ${site.longitude})`);
+    }
+  });
+  
+  // Bring sites layer to front
+  sitesLayer.bringToFront();
+  console.log(`\n✅ RENDER SUMMARY:`);
+  console.log(`   Total Sites: ${sites.length}`);
+  console.log(`   Rendered: ${renderCount}`);
+  console.log(`   Missing Coordinates: ${missingCoords}`);
+  console.log(`   Unique Locations: ${Object.keys(locationGroups).length}`);
+}
+
+/* ================= AUTO REFRESH SITES ================= */
+setInterval(loadSites, 5000); // Refresh every 5 seconds
+loadSites(); // Load initially
+
 
 let STATES, DISTRICTS;
 
